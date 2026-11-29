@@ -1,4 +1,6 @@
 include README.md
+include README.ru.md
 include LICENSE
-include requirements.txt
-recursive-include cdek *.py
+include CHANGELOG.md
+recursive-include src/cdek *.py
+recursive-include src/cdek py.typed
