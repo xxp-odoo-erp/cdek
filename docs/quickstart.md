@@ -2,42 +2,86 @@
 
 # Быстрый старт
 
-Это руководство поможет вам быстро начать работу с CDEK Python SDK.
+Три сценария ниже ходят в учебный контур: `CdekClient("TEST")` подставляет учётные данные учебной среды и не требует договора.
 
-## Минимальный пример
+Код города возвращает `location.city()`. Поле фильтра — `name`. В ответе название лежит в `full_name`.
 
-Самый простой способ начать работу - использовать тестовый аккаунт:
+## Клиент и подбор города
 
 ```python
 from cdek import CdekClient
+from cdek.apps.location.filters import CityFilter
 
-# Создание клиента с тестовым аккаунтом
 client = CdekClient("TEST")
 
-# Получение списка доступных тарифов
-tariffs = client.tariff.all()
-print(f"Доступно тарифов: {len(tariffs.tariffs)}")
+cities = client.location.city(CityFilter(name="Москва"))
+for city in cities:
+    print(city.full_name, city.code, city.country_code)
 ```
 
-## Пример создания заказа
+Боевой контур:
+
+```python
+client = CdekClient(account="your-account", secure="your-password", timeout=10.0)
+```
+
+`timeout` задаётся в секундах. Значение по умолчанию — `5.0`. Его можно сменить и после создания: `client.timeout = 30.0`.
+
+## Расчёт по всем доступным тарифам
+
+`TariffListRequest.set_city_codes()` и `set_package_weight()` заполняют адрес и одну упаковку. Вес передаётся в граммах. Срок доставки — `period_min` и `period_max`.
 
 ```python
 from cdek import CdekClient
-from cdek.apps.order.requests import OrderRequest
-from cdek.apps.models.location import OrderLocation
-from cdek.apps.models.contact import Contact
-from cdek.apps.models.package import Package
-from cdek.apps.models.item import Item
+from cdek.apps.location.filters import CityFilter
+from cdek.apps.tariff.requests import TariffListRequest
 
-# Создание клиента
 client = CdekClient("TEST")
+origin = client.location.city(CityFilter(name="Москва"))[0]
+destination = client.location.city(CityFilter(name="Санкт-Петербург"))[0]
 
-# Создание заказа
+request = TariffListRequest()
+request.set_city_codes(origin.code, destination.code)
+request.set_package_weight(2000)
+
+for tariff in client.tariff.calc_list(request).get_codes():
+    print(
+        tariff.tariff_code,
+        tariff.tariff_name,
+        tariff.delivery_sum,
+        tariff.period_min,
+        tariff.period_max,
+    )
+```
+
+## Заказ
+
+`OrderRequest` требует `tariff_code` и `recipient`. У позиции товара обязательны `payment` и `weight`: модели с одним `name`, `ware_key`, `cost` и `amount` не проходят валидацию. `create()` возвращает `EntityResponse`; идентификатор сущности читается через `get_entry_uuid()`.
+
+```python
+from cdek import CdekClient
+from cdek.apps.location.filters import CityFilter
+from cdek.apps.models.contact import Contact
+from cdek.apps.models.item import Item
+from cdek.apps.models.location import OrderLocation
+from cdek.apps.models.package import Package
+from cdek.apps.order.requests import OrderRequest
+from cdek.apps.tariff.requests import TariffListRequest
+
+client = CdekClient("TEST")
+origin = client.location.city(CityFilter(name="Москва"))[0]
+destination = client.location.city(CityFilter(name="Санкт-Петербург"))[0]
+
+quote = TariffListRequest()
+quote.set_city_codes(origin.code, destination.code)
+quote.set_package_weight(2000)
+tariff_code = client.tariff.calc_list(quote).get_codes()[0].tariff_code
+
 order = OrderRequest(
     number="TEST-ORDER-001",
-    tariff_code=139,
-    from_location=OrderLocation(code=270, address="ул. Ленина, д. 1"),
-    to_location=OrderLocation(code=137, address="Невский проспект, д. 28"),
+    tariff_code=tariff_code,
+    from_location=OrderLocation(code=origin.code, address="ул. Ленина, д. 1"),
+    to_location=OrderLocation(code=destination.code, address="Невский проспект, д. 28"),
     sender=Contact(name="Отправитель", phones=[{"number": "+79991234567"}]),
     recipient=Contact(name="Получатель", phones=[{"number": "+79997654321"}]),
     packages=[
@@ -45,80 +89,24 @@ order = OrderRequest(
             number="PACK-001",
             weight=2000,
             items=[
-                Item(name="Товар", ware_key="SKU-001", cost=1000, amount=1)
-            ]
+                Item(
+                    name="Товар",
+                    ware_key="SKU-001",
+                    payment={"value": 0},
+                    weight=500,
+                    cost=1000,
+                    amount=1,
+                )
+            ],
         )
-    ]
+    ],
 )
 
-# Отправка заказа
-response = client.order.create(order)
-print(f"Заказ создан: {response.entity.uuid}")
+print(client.order.create(order).get_entry_uuid())
 ```
 
-## Пример расчета стоимости доставки
+## Дальше
 
-```python
-from cdek import CdekClient
-from cdek.apps.tariff.requests import TariffListRequest
-
-client = CdekClient("TEST")
-
-# Расчет стоимости доставки
-tariff_request = TariffListRequest()
-tariff_request.set_city_codes(from_location=270, to_location=137)
-tariff_request.set_package_weight(2000)
-
-# Получение списка тарифов
-tariffs = client.tariff.calc_list(tariff_request)
-
-# Вывод результатов
-for tariff in tariffs.tariff_codes:
-    print(f"Тариф {tariff.tariff_code}: {tariff.delivery_sum} руб.")
-```
-
-## Пример поиска ПВЗ
-
-```python
-from cdek import CdekClient
-from cdek.apps.office.filters import OfficeFilter
-
-client = CdekClient("TEST")
-
-# Поиск ПВЗ в Москве
-offices = client.office.get(OfficeFilter(city_code=270))
-
-for office in offices["result"]:
-    print(f"{office.name} - {office.address}")
-```
-
-## Пример разбора входящего webhook
-
-```python
-from cdek.apps.webhook import OrderStatusEvent, parse_webhook
-
-payload = {
-    "type": "ORDER_STATUS",
-    "date_time": "2023-11-28T07:44:45+0000",
-    "uuid": "72753031-1820-4f99-9240-aab139f05ca5",
-    "attributes": {
-        "is_return": False,
-        "is_reverse": False,
-        "is_client_return": False,
-        "cdek_number": "1100285492",
-        "code": "DELIVERED",
-        "status_code": "4",
-        "status_date_time": "2023-11-28T07:44:45+0000",
-    },
-}
-
-event = parse_webhook(payload)
-assert isinstance(event, OrderStatusEvent)
-print(event.attributes.cdek_number, event.attributes.code)
-```
-
-## Следующие шаги
-
-- Изучите {ref}`полное руководство по использованию <usage>`
-- Ознакомьтесь с {ref}`API Reference <cdek>` для детальной информации о всех методах
-- Посмотрите примеры в разделе {ref}`примеры использования <usage>`
+- {doc}`usage` — справочник по областям API
+- {doc}`examples` — несколько мест, дополнительные услуги и разбор webhook
+- {ref}`API Reference <cdek>` — методы и модели из исходников

@@ -1,6 +1,16 @@
-```{include} ../README.md
+# CDEK Python SDK
 
+Типизированный клиент [API СДЭК версии 2](https://apidoc.cdek.ru/) для Python 3.10 и новее. Запросы и ответы описаны моделями pydantic 2.
+
+Краткое описание пакета: [English](https://github.com/xxp-odoo-erp/cdek/blob/main/README.md) · [Русский](https://github.com/xxp-odoo-erp/cdek/blob/main/README.ru.md).
+
+## Установка
+
+```bash
+pip install cdek
 ```
+
+Дальше — {doc}`quickstart`.
 
 ```{toctree}
 :caption: Начало работы

@@ -76,14 +76,39 @@ except CdekRequestException as e:
 
 ### Обработка ошибок при создании заказа
 
+Модель заказа проверяется до HTTP-запроса. `OrderRequest` требует `tariff_code` и `recipient`, позиция товара — `payment` и `weight`. Неполный конструктор завершится `ValidationError`, а не `CdekRequestException`. `origin` и `destination` ниже — элементы ответа `location.city()` из {doc}`quickstart`. Тариф `999` не существует: так ошибку возвращает API, а не pydantic.
+
 ```python
+from cdek.apps.models.contact import Contact
+from cdek.apps.models.item import Item
+from cdek.apps.models.location import OrderLocation
+from cdek.apps.models.package import Package
+from cdek.apps.order.requests import OrderRequest
 from cdek.exceptions import CdekRequestException
 
 try:
     order = OrderRequest(
         number="ORDER-001",
-        tariff_code=999,  # Несуществующий тариф
-        # ... остальные параметры
+        tariff_code=999,
+        from_location=OrderLocation(code=origin.code, address="ул. Ленина, д. 1"),
+        to_location=OrderLocation(code=destination.code, address="Невский проспект, д. 28"),
+        recipient=Contact(name="Получатель", phones=[{"number": "+79997654321"}]),
+        packages=[
+            Package(
+                number="PACK-001",
+                weight=2000,
+                items=[
+                    Item(
+                        name="Товар",
+                        ware_key="SKU-001",
+                        payment={"value": 0},
+                        weight=500,
+                        cost=1000,
+                        amount=1,
+                    )
+                ],
+            )
+        ],
     )
     response = client.order.create(order)
 except CdekRequestException as e:
@@ -208,18 +233,17 @@ except Exception as e:
 
 ## Валидация данных перед отправкой
 
-### Проверка обязательных полей
+pydantic уже не даст создать `OrderRequest` без `tariff_code` и `recipient` и `Item` без `payment` и `weight`. Функция ниже проверяет то, что модель считает необязательным: номер заказа в системе магазина, адреса и непустой список упаковок.
+
+### Проверка полей, которые модель не требует
 
 ```python
 def validate_order(order: OrderRequest) -> list[str]:
-    """Валидация заказа перед отправкой"""
+    """Проверить поля заказа, которые модель не считает обязательными."""
     errors = []
 
     if not order.number:
         errors.append("Не указан номер заказа")
-
-    if not order.tariff_code:
-        errors.append("Не указан код тарифа")
 
     if not order.from_location:
         errors.append("Не указан адрес отправителя")
@@ -232,10 +256,7 @@ def validate_order(order: OrderRequest) -> list[str]:
 
     return errors
 
-# Использование
-order = OrderRequest(...)
 errors = validate_order(order)
-
 if errors:
     print("Ошибки валидации:")
     for error in errors:
@@ -243,7 +264,7 @@ if errors:
 else:
     try:
         response = client.order.create(order)
-        print(f"Заказ создан: {response.entity.uuid}")
+        print(response.get_entry_uuid())
     except CdekRequestException as e:
         print(f"Ошибка API: {e}")
 ```

@@ -1,4 +1,12 @@
-# CDEK Python SDK v2
+English | [Русский](README.ru.md)
+
+<p align="center">
+  <a href="https://github.com/xxp-odoo-erp">
+    <img src="https://raw.githubusercontent.com/xxp-odoo-erp/cdek/main/docs/_static/xxp-logo.png" alt="XXP ERP Solutions" height="64">
+  </a>
+</p>
+
+# CDEK
 
 <p align="center">
   <a href="https://github.com/xxp-odoo-erp/cdek/actions/workflows/ci.yml?query=branch%3Amain">
@@ -12,17 +20,6 @@
   </a>
 </p>
 <p align="center">
-  <a href="https://github.com/astral-sh/uv">
-    <img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/uv/main/assets/badge/v0.json" alt="uv">
-  </a>
-  <a href="https://github.com/astral-sh/ruff">
-    <img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff">
-  </a>
-  <a href="https://github.com/pre-commit/pre-commit">
-    <img src="https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit&logoColor=white&style=flat-square" alt="pre-commit">
-  </a>
-</p>
-<p align="center">
   <a href="https://pypi.org/project/cdek/">
     <img src="https://img.shields.io/pypi/v/cdek.svg?logo=python&logoColor=fff&style=flat-square" alt="PyPI Version">
   </a>
@@ -30,39 +27,58 @@
   <img src="https://img.shields.io/pypi/l/cdek.svg?style=flat-square" alt="License">
 </p>
 
----
+Typed Python client for the [CDEK API v2](https://apidoc.cdek.ru/). Request and response bodies are pydantic 2 models. Python 3.10 or newer.
 
-**Документация**: <a href="https://cdek.readthedocs.io/ru/latest/" target="_blank">https://cdek.readthedocs.io </a>
+Maintained by [XXP](https://github.com/xxp-odoo-erp).
 
-**Исходный код**: <a href="https://github.com/xxp-odoo-erp/cdek" target="_blank">https://github.com/xxp-odoo-erp/cdek </a>
+Guides are published in Russian: <https://cdek.readthedocs.io/ru/latest/>.
 
----
+## Installation
 
-CDEK Python SDK упрощает интеграцию с API СДЭК версии 2.0
+```bash
+pip install cdek
+```
 
-## Установка
+Runtime dependencies are `pydantic` and `requests`.
 
-Установите пакет через pip (или ваш любимый менеджер пакетов):
+## Quickstart
 
-`pip install cdek`
+`CdekClient("TEST")` uses the CDEK education environment and does not need contract credentials.
 
-## Участники ✨
+```python
+from cdek import CdekClient
+from cdek.apps.location.filters import CityFilter
 
-Спасибо этим замечательным людям ([ключ эмодзи](https://allcontributors.org/docs/en/emoji-key)):
+client = CdekClient("TEST")
 
-<!-- prettier-ignore-start -->
-<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
-<!-- markdownlint-disable -->
-<!-- markdownlint-enable -->
-<!-- ALL-CONTRIBUTORS-LIST:END -->
-<!-- prettier-ignore-end -->
+cities = client.location.city(CityFilter(name="Москва"))
+for city in cities:
+    print(city.full_name, city.code, city.country_code)
+```
 
-Этот проект следует спецификации [all-contributors](https://github.com/all-contributors/all-contributors). Приветствуются любые виды вклада!
+A production client takes the account and password from the CDEK integration cabinet:
 
-## Благодарности
+```python
+client = CdekClient(account="your-account", secure="your-password", timeout=10.0)
+```
 
-[![Copier](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/copier-org/copier/master/img/badge/badge-grayscale-inverted-border-orange.json)](https://github.com/copier-org/copier)
+## Capabilities
 
-Этот пакет был создан с помощью
-[Copier](https://copier.readthedocs.io/) и шаблона проекта
-[browniebroke/pypackage-template](https://github.com/browniebroke/pypackage-template).
+- `client.order` creates, updates, fetches, and deletes orders, and registers a refusal or a client return.
+- `client.tariff` quotes one tariff, quotes every available tariff, and lists the tariffs on the contract.
+- `client.office` lists delivery points.
+- `client.location` suggests cities and returns regions, localities, coordinates, and postal codes.
+- `client.webhook` manages subscriptions. `parse_webhook` parses an inbound event.
+- `client.invoice` and `client.barcode` request waybills and barcodes and download the PDF.
+- `client.intake`, `client.agreement`, `client.payment`, and `client.check` cover courier intakes, delivery agreements, cash-on-delivery transfers, and receipts.
+
+## Documentation
+
+- [Guides](https://cdek.readthedocs.io/ru/latest/) (Russian): installation, quickstart, usage, examples, errors, and the API reference generated from docstrings.
+- [Contributing](CONTRIBUTING.md)
+- [Changelog](CHANGELOG.md)
+- [Security](SECURITY.md)
+
+## License
+
+Apache-2.0. See [LICENSE](LICENSE).

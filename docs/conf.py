@@ -13,7 +13,7 @@ from sphinx.ext import apidoc
 # https://www.sphinx-doc.org/en/master/usage/configuration.html#project-information
 
 project = "CDEK Python SDK v2"
-copyright = "2025, Maksim Shurupov"  # noqa: A001
+copyright = "2025, XXP"  # noqa: A001
 author = "Maksim Shurupov"
 release = "1.2.0"
 
@@ -61,6 +61,7 @@ exclude_patterns = [
 # a list of builtin themes.
 #
 html_theme = "furo"
+html_logo = "_static/xxp-logo.png"
 
 # Theme options are theme-specific and customize the look and feel of a theme
 # further.  For a list of options available for each theme, see the
