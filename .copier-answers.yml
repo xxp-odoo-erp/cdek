@@ -14,7 +14,7 @@ open_source_license: Apache-2.0
 open_with_editor: false
 package_name: cdek
 project_name: CDEK Python SDK v2
-project_short_description: CDEK Python SDK упрощает интеграцию с API СДЭК версии 2.0
+project_short_description: Typed Python client for the CDEK API v2.
 project_slug: cdek
 run_uv_sync: true
 setup_github: true

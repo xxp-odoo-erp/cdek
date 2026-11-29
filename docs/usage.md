@@ -2,265 +2,233 @@
 
 # Использование
 
-После {ref}`установки <installation>` библиотеки вы можете начать использовать CDEK Python SDK для работы с API СДЭК версии 2.0.
-
-## Быстрый старт
-
-### Создание клиента
-
-Для начала работы создайте экземпляр `CdekClient`:
+После {doc}`installation` клиент создаётся так:
 
 ```python
 from cdek import CdekClient
 
-# Использование тестового аккаунта
 client = CdekClient("TEST")
-
-# Или использование реального аккаунта
-client = CdekClient(
-    account="ваш_логин",
-    secure="ваш_пароль",
-    timeout=10.0  # таймаут запросов в секундах
-)
+client = CdekClient(account="your-account", secure="your-password", timeout=10.0)
 ```
 
-### Работа с заказами
+`"TEST"` переключает базовый URL на учебный контур `https://api.edu.cdek.ru/v2/` и подставляет учебные учётные данные. Любая другая строка `account` идёт в боевой контур `https://api.cdek.ru/v2/`. `timeout` — общий таймаут HTTP в секундах, по умолчанию `5.0`. Атрибут `client.timeout` можно изменить позже.
 
-#### Создание заказа
+Полный заказ с одной упаковкой разобран в {doc}`quickstart`. Ниже — остальные вызовы по областям. Код города берите из `location.city()`: числовые коды СДЭК и коды КЛАДР относятся к разным справочникам.
+
+## Заказы
+
+Создание, чтение, изменение и удаление живут в `client.order`.
+
+### Создание
+
+`OrderRequest` требует `tariff_code` и `recipient`. У `Item` обязательны `payment` и `weight` (граммы), помимо `name`, `ware_key`, `cost` и `amount`. `create()` возвращает `EntityResponse`.
 
 ```python
-from cdek.apps.order.requests import OrderRequest
-from cdek.apps.models.location import OrderLocation
-from cdek.apps.models.contact import Contact
-from cdek.apps.models.package import Package
-from cdek.apps.models.item import Item
-
-# Создание запроса на создание заказа
-order = OrderRequest(
-    number="ORDER-12345",  # Номер заказа в вашей системе
-    tariff_code=139,  # Код тарифа
-    from_location=OrderLocation(
-        code=270,  # Код города отправителя (Москва)
-        address="ул. Ленина, д. 1"
-    ),
-    to_location=OrderLocation(
-        code=137,  # Код города получателя (Санкт-Петербург)
-        address="Невский проспект, д. 28"
-    ),
-    sender=Contact(
-        name="Иван Иванов",
-        phones=[{"number": "+79991234567"}]
-    ),
-    recipient=Contact(
-        name="Петр Петров",
-        phones=[{"number": "+79997654321"}]
-    ),
-    packages=[
-        Package(
-            number="PACK-001",
-            weight=2000,  # Вес в граммах
-            items=[
-                Item(
-                    name="Товар 1",
-                    ware_key="SKU-001",
-                    cost=1000,  # Стоимость в рублях
-                    amount=1
-                )
-            ]
-        )
-    ]
-)
-
-# Создание заказа
 response = client.order.create(order)
-print(f"Заказ создан: {response.entity.uuid}")
+order_uuid = response.get_entry_uuid()
 ```
 
-#### Получение информации о заказе
+Состав `order` — в {doc}`quickstart`. Несколько упаковок и дополнительные услуги — в {doc}`examples`.
+
+### Чтение
 
 ```python
-# По UUID
-order_info = client.order.get_by_uuid("uuid-заказа")
-
-# По трек-номеру СДЭК
-order_info = client.order.get_by_cdek_number("CDEK123456")
-
-# По номеру заказа в вашей системе
-order_info = client.order.get_by_im_number("ORDER-12345")
+by_uuid = client.order.get_by_uuid(order_uuid)
+by_track = client.order.get_by_cdek_number("1100285492")
+by_shop_number = client.order.get_by_im_number("TEST-ORDER-001")
 ```
 
-#### Обновление заказа
+Ответ — `OrderEntityResponse`. Статусы лежат в `entity.statuses`. У статуса есть машинный `code` и локализованное `name`. Сравнивать доставку удобнее по `code`.
 
 ```python
+status = by_uuid.entity.statuses[0]
+print(status.code, status.name)
+```
+
+### Изменение и удаление
+
+`OrderUpdateRequest` тоже требует `recipient`: поле унаследовано как обязательное.
+
+```python
+from cdek.apps.models.contact import Contact
 from cdek.apps.order.requests import OrderUpdateRequest
 
-update_request = OrderUpdateRequest(
-    uuid="uuid-заказа",
-    recipient=Contact(
-        name="Новое имя получателя",
-        phones=[{"number": "+79999999999"}]
+client.order.update(
+    OrderUpdateRequest(
+        uuid=order_uuid,
+        recipient=Contact(name="Новое имя", phones=[{"number": "+79999999999"}]),
     )
 )
-
-response = client.order.update(update_request)
+client.order.delete(order_uuid)
 ```
 
-#### Удаление заказа
+`delete()` отменяет заказ, который ещё не ушёл в доставку. Для уже сданного заказа есть два других вызова.
+
+### Отказ и клиентский возврат
 
 ```python
-response = client.order.delete("uuid-заказа")
+client.order.refusal(order_uuid)
+client.order.client_return(order_uuid, tariff_code)
 ```
 
-### Расчет стоимости доставки
+`refusal(uuid)` регистрирует отказ от получения. Для заказа в статусе «создан», который не планируется к отгрузке, нужен `delete()`: отказ по такому заказу попадает в акт оказанных услуг. `client_return(uuid, tariff_code)` регистрирует клиентский возврат на указанном тарифе.
 
-#### Расчет по всем доступным тарифам
+## Тарифы
+
+### Все доступные тарифы для посылки
+
+Вес упаковки — в граммах. Список лежит в `tariff_codes`. Пустой ответ `get_codes()` превращает в `[]`. Срок — `period_min` и `period_max`.
 
 ```python
 from cdek.apps.tariff.requests import TariffListRequest
+
+request = TariffListRequest()
+request.set_city_codes(origin.code, destination.code)
+request.set_package_weight(2000)
+
+for tariff in client.tariff.calc_list(request).get_codes():
+    print(
+        tariff.tariff_code,
+        tariff.delivery_sum,
+        tariff.period_min,
+        tariff.period_max,
+    )
+```
+
+`origin` и `destination` — элементы ответа `location.city()`. См. {doc}`quickstart`.
+
+### Один тариф
+
+Итог — `delivery_sum` и `total_sum`, срок — `period_min` и `period_max`. Стоимость каждой дополнительной услуги приходит списком `services` (`code`, `sum`, `total_sum`).
+
+```python
 from cdek.apps.models.package import CalcPackage
-
-tariff_request = TariffListRequest()
-tariff_request.set_city_codes(
-    from_location=270,  # Москва
-    to_location=137     # Санкт-Петербург
-)
-tariff_request.set_package_weight(2000)  # 2 кг
-
-# Получение списка всех доступных тарифов
-tariffs = client.tariff.calc_list(tariff_request)
-
-for tariff in tariffs.tariff_codes:
-    print(f"Тариф {tariff.tariff_code}: {tariff.delivery_sum} руб.")
-```
-
-#### Расчет по конкретному тарифу
-
-```python
-from cdek.apps.tariff.requests import TariffCodeRequest, CalculatorLocation
-
-tariff_request = TariffCodeRequest(
-    tariff_code=139,
-    from_location=CalculatorLocation(code=270),
-    to_location=CalculatorLocation(code=137),
-    packages=[CalcPackage(weight=2000)]
+from cdek.apps.tariff.requests import (
+    CalcAdditionalService,
+    CalculatorLocation,
+    TariffCodeRequest,
 )
 
-result = client.tariff.calc(tariff_request)
-print(f"Стоимость: {result.total_sum} руб.")
-print(f"Срок доставки: {result.delivery_period} дней")
+result = client.tariff.calc(
+    TariffCodeRequest(
+        tariff_code=tariff_code,
+        from_location=CalculatorLocation(code=origin.code),
+        to_location=CalculatorLocation(code=destination.code),
+        packages=[CalcPackage(weight=2000)],
+        services=[CalcAdditionalService(code="INSURANCE", parameter="1000")],
+    )
+)
+print(result.delivery_sum, result.total_sum, result.period_min, result.period_max)
+for service in result.services or []:
+    print(service.code, service.sum, service.total_sum)
 ```
 
-#### Получение списка всех доступных тарифов
+### Тарифы договора
+
+`tariff.all()` возвращает `TariffAvailableResponse`. Список читается из `tariff_codes` или через `get_codes()`. Код тарифа лежит в `delivery_modes`.
 
 ```python
-tariffs = client.tariff.all()
-for tariff in tariffs.tariffs:
-    print(f"{tariff.tariff_name} (код: {tariff.tariff_code})")
+available = client.tariff.all()
+for tariff in available.get_codes():
+    codes = [
+        mode.tariff_code
+        for mode in tariff.delivery_modes or []
+        if mode.tariff_code is not None
+    ]
+    print(tariff.tariff_name, codes)
 ```
 
-### Работа с ПВЗ (пунктами выдачи заказов)
+## Пункты выдачи
 
-#### Получение списка ПВЗ
+`office.get()` возвращает словарь с ключами `result` и `headers`. Адрес и город лежат в `location`, код пункта — в `code`, режим работы — в `work_time`.
 
 ```python
 from cdek.apps.office.filters import OfficeFilter
 
-# Получение всех ПВЗ в городе
-filter_params = OfficeFilter(city_code=270)  # Москва
-result = client.office.get(filter_params)
-
-for office in result["result"]:
-    print(f"{office.name} - {office.address}")
-    print(f"Режим работы: {office.work_time}")
+found = client.office.get(OfficeFilter(city_code=origin.code, type="PVZ"))
+for office in found["result"]:
+    print(office.code, office.location.city, office.location.address, office.work_time)
 ```
 
-### Работа с локациями
+`type` принимает `"PVZ"`, `"POSTAMAT"` или `"ALL"` (значение по умолчанию). Заголовки ответа, имена которых начинаются с `X-`, лежат в `found["headers"]`.
 
-#### Поиск города по названию
+## Локации
+
+### Подбор по названию
+
+Фильтр подсказок — `CityFilter(name=...)`. Элемент ответа содержит `full_name`, `code` и `country_code`.
 
 ```python
 from cdek.apps.location.filters import CityFilter
 
-cities = client.location.city(CityFilter(city="Москва"))
-for city in cities:
-    print(f"Найден город: {city.city} (код: {city.code})")
+for city in client.location.city(CityFilter(name="Мос")):
+    print(city.full_name, city.code, city.country_code)
 ```
 
-#### Получение списка регионов
+### Регионы
+
+Код региона — `region_code`.
 
 ```python
-from cdek.apps.location.filters import RegionFilter
-
-regions = client.location.regions()
-for region in regions:
-    print(f"{region.region} (код: {region.code})")
+for region in client.location.regions():
+    print(region.region, region.region_code)
 ```
 
-#### Получение списка городов
+### Список городов
+
+`location.cities()` возвращает другой тип: у элемента есть `city`, `region`, `country` и `code`. `CityListFilter.city` должен совпасть с названием целиком. `region_code` — код региона СДЭК из `location.regions()`. Код КЛАДР передаётся в `kladr_region_code`.
 
 ```python
 from cdek.apps.location.filters import CityListFilter
 
-cities = client.location.cities(CityListFilter(region_code=77))  # Московская область
-for city in cities:
-    print(f"{city.city} (код: {city.code})")
+for city in client.location.cities(CityListFilter(city="Новосибирск")):
+    print(city.city, city.code, city.region, city.country)
 ```
 
-#### Определение локации по координатам
+### Координаты и индексы
+
+`location.coordinates()` возвращает город: в элементе есть `city` и `code`.
 
 ```python
-from cdek.apps.location.filters import CoordinatesFilter
+from cdek.apps.location.filters import CoordinatesFilter, ZipFilter
 
-locations = client.location.coordinates(
+for place in client.location.coordinates(
     CoordinatesFilter(latitude=55.7558, longitude=37.6173)
+):
+    print(place.city, place.code)
+
+for entry in client.location.zip(ZipFilter(city_code=origin.code)):
+    print(entry.code, entry.postal_code)
+```
+
+## Валюты
+
+`client.currency` хранит локальное соответствие символьного кода и числового кода СДЭК. `get()` принимает строку и возвращает `int`. `all()` возвращает `list[int]`. Неизвестный код поднимает `CdekRequestException`.
+
+```python
+client.currency.get("RUB")  # 1
+client.currency.all()
+```
+
+## Вебхуки
+
+Подписка создаётся парой `type` и `url`. Идентификатор новой подписки — `get_entry_uuid()`.
+
+```python
+from cdek.apps.webhook import WebhookRequest, WebhookType
+
+created = client.webhook.set(
+    WebhookRequest(url="https://example.com/webhook", type=WebhookType.ORDER_STATUS)
 )
-for location in locations:
-    print(f"Город: {location.city}, Код: {location.code}")
+print(created.get_entry_uuid())
+
+for webhook in client.webhook.all():
+    print(webhook.type, webhook.url, webhook.uuid)
+
+client.webhook.delete(str(created.get_entry_uuid()))
 ```
 
-### Работа с валютами
-
-```python
-currencies = client.currency.get()
-for currency in currencies:
-    print(f"{currency.name}: {currency.code}")
-```
-
-### Работа с вебхуками
-
-#### Получение списка вебхуков
-
-```python
-webhooks = client.webhook.all()
-for webhook in webhooks:
-    print(f"URL: {webhook.url}, Тип: {webhook.type}")
-```
-
-#### Создание вебхука
-
-```python
-from cdek.apps.webhook.requests import WebhookRequest
-from cdek.apps.webhook.enums import WebhookType
-
-webhook = WebhookRequest(
-    url="https://example.com/webhook",
-    type=WebhookType.ORDER_STATUS
-)
-
-response = client.webhook.set(webhook)
-print(f"Вебхук создан: {response.entity.uuid}")
-```
-
-#### Удаление вебхука
-
-```python
-response = client.webhook.delete("uuid-вебхука")
-```
-
-#### Разбор входящих webhook
-
-СДЭК отправляет POST с JSON-конвертом `{type, date_time, uuid, attributes}`.
-Разберите тело запроса через `parse_webhook`:
+СДЭК присылает POST с конвертом `{type, date_time, uuid, attributes}`. Тело (`dict`, `str` или `bytes`) разбирает `parse_webhook`. Поддерживаемые типы: `ORDER_STATUS`, `ORDER_MODIFIED`, `PRINT_FORM`, `DOWNLOAD_PHOTO`, `PREALERT_CLOSED`, `ACCOMPANYING_WAYBILL`, `OFFICE_AVAILABILITY`, `DELIV_PROBLEM`, `DELIV_AGREEMENT`, `COURIER_INFO`, `RECEIPT`.
 
 ```python
 from cdek.apps.webhook import (
@@ -270,7 +238,6 @@ from cdek.apps.webhook import (
     parse_webhook,
 )
 
-# payload — dict, str или bytes тела HTTP-запроса от СДЭК
 event = parse_webhook(payload)
 
 if event.type == WebhookType.ORDER_STATUS:
@@ -281,105 +248,72 @@ elif event.type == WebhookType.PRINT_FORM:
     print(event.attributes.type, event.attributes.url)
 ```
 
-Поддерживаемые типы: `ORDER_STATUS`, `ORDER_MODIFIED`, `PRINT_FORM`,
-`DOWNLOAD_PHOTO`, `PREALERT_CLOSED`, `ACCOMPANYING_WAYBILL`,
-`OFFICE_AVAILABILITY`, `DELIV_PROBLEM`, `DELIV_AGREEMENT`, `COURIER_INFO`,
-`RECEIPT`.
+Готовый JSON конверта — в {doc}`examples`.
 
-### Работа с накладными и штрих-кодами
+## Накладные и штрихкоды
 
-#### Получение накладной
+`set()` регистрирует печатную форму и возвращает её UUID. `get()` читает сущность (`statuses`, `url`). `get_pdf()` возвращает `bytes` этого UUID, когда СДЭК уже подготовил файл. О готовности также сообщает вебхук `PRINT_FORM`.
 
 ```python
-# Получение PDF накладной
-pdf_content = client.invoice.get("uuid-заказа", format="pdf")
+from cdek.apps.form.requests import PrintBarcodeRequest, PrintInvoiceRequest
 
-# Сохранение в файл
-with open("invoice.pdf", "wb") as f:
-    f.write(pdf_content)
+invoice = client.invoice.set(PrintInvoiceRequest(orders=[{"order_uuid": order_uuid}]))
+invoice_uuid = invoice.get_entry_uuid()
+client.invoice.get(invoice_uuid)
+pdf = client.invoice.get_pdf(invoice_uuid)
+
+barcode = client.barcode.set(PrintBarcodeRequest(orders=[{"order_uuid": order_uuid}]))
+barcode_uuid = barcode.get_entry_uuid()
+client.barcode.get_pdf(barcode_uuid)
 ```
 
-#### Получение штрих-кода
+`PrintBarcodeRequest.format` задаёт формат листа: `"A4"`, `"A5"`, `"A6"` или `"A7"`.
+
+## Прочие области
+
+Отдельных сценариев здесь нет: сигнатуры и модели описаны в {ref}`API Reference <cdek>`.
+
+- `client.intake` — заявка на вызов курьера: `get_call_dates`, `create`, `get`, `update`, `delete`.
+- `client.agreement` — договорённость о доставке: `get_interval_number`, `get_interval_uuid`, `get_intervals_before_create_order`, `create`, `get`.
+- `client.payment` — перевод наложенного платежа: `get(date)`, `get_registries(date)`. Аргумент — `datetime.date`.
+- `client.check` — чек: `get(CheckFilter)`.
+
+## Токен
+
+`set_memory()` принимает словарь и функцию, которую клиент вызывает, когда получает новую пару токен/срок. Пока срок не вышел, повторная авторизация не выполняется.
 
 ```python
-# Получение PDF штрих-кода
-barcode_content = client.barcode.get("uuid-заказа", format="pdf")
+memory: dict = {}
 
-# Сохранение в файл
-with open("barcode.pdf", "wb") as f:
-    f.write(barcode_content)
-```
-
-### Сохранение токена авторизации
-
-Для оптимизации работы с API можно сохранять токен авторизации:
-
-```python
-# Словарь для хранения токена
-memory = {}
-
-def save_token(data):
-    """Коллбэк для сохранения токена"""
+def save_token(data: dict) -> None:
     memory.update(data)
 
-# Установка параметров сохранения токена
 client.set_memory(memory, save_token)
-
-# При первом запросе токен будет сохранен
-# При последующих запросах будет использован сохраненный токен
-# до истечения срока его действия
 ```
 
-## Обработка ошибок
+## Ошибки и константы
 
-Библиотека предоставляет несколько типов исключений:
+Иерархия: `CdekException`, из неё `CdekAuthException` и `CdekRequestException`. У ошибки запроса есть `status_code` и `response`. Подробные ветки — в {doc}`errors`.
 
 ```python
-from cdek import CdekClient
-from cdek.exceptions import (
-    CdekException,
-    CdekAuthException,
-    CdekRequestException
-)
+from cdek.exceptions import CdekAuthException, CdekException, CdekRequestException
 
 try:
-    client = CdekClient("TEST")
-    order = client.order.get_by_uuid("неверный-uuid")
-except CdekAuthException as e:
-    print(f"Ошибка авторизации: {e}")
-except CdekRequestException as e:
-    print(f"Ошибка запроса: {e}")
-    print(f"Код ответа: {e.status_code}")
-    print(f"Ответ API: {e.response}")
-except CdekException as e:
-    print(f"Общая ошибка CDEK: {e}")
+    client.order.get_by_uuid(order_uuid)
+except CdekAuthException as exc:
+    print(exc)
+except CdekRequestException as exc:
+    print(exc.status_code, exc.response)
+except CdekException as exc:
+    print(exc)
 ```
 
-## Дополнительные возможности
-
-### Использование констант
-
-Библиотека предоставляет константы для работы с API:
+Справочники, которыми библиотека подписывает коды API:
 
 ```python
 from cdek import constants
 
-# Коды методов доставки
-print(constants.DELIVERY_METHODS)
-
-# Коды услуг
-print(constants.SERVICE_CODES)
-
-# Коды ошибок
-print(constants.ERRORS)
-```
-
-### Настройка таймаута
-
-```python
-# Установка таймаута при создании клиента
-client = CdekClient("TEST", timeout=30.0)
-
-# Или изменение после создания
-client.timeout = 30.0
+constants.DELIVERY_METHODS
+constants.SERVICE_CODES
+constants.ERRORS
 ```
